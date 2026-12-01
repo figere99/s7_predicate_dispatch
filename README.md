@@ -283,3 +283,16 @@ Limitations: redefining a method with the same signature adds another method
 rather than replacing the old one; use `:name` and `mt-off!` to manage
 versions.  `def-gf` recognizes `(:method ...)` clauses in its body; other body
 forms are ignored.  Named templates have no inheritance beyond slots.
+
+## License
+
+Copyright (C) 2026 Soma Laszlo.
+
+This project is licensed under the [Server Side Public License, version 1
+(SSPL-1.0)](https://www.mongodb.com/licensing/server-side-public-license), as
+published by MongoDB, Inc.  The full license text is in [`LICENSE`](LICENSE).
+
+SSPL is a source-available (copyleft) license, not an OSI-approved open source
+license.  In addition to the GPLv3-style terms, section 13 requires that anyone
+who makes the functionality of the program available to third parties as a
+service must publish the "Service Source Code" for the whole service.
