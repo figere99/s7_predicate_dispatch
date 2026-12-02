@@ -12,6 +12,7 @@ This repository contains:
 | `bench/` | Benchmark scenarios and timing runner. |
 | `run-tests.sh` | Convenience wrapper around the test runner. |
 | `LICENSE` | The SSPL-1.0 license text. |
+| `CLA.md` | Contributor License Agreement. |
 
 Requirements: [s7 Scheme](https://github.com/okmij/s7) and the `s7-repl`
 command.  The library uses s7-specific features (`define*`, `define-macro*`,
@@ -380,9 +381,19 @@ forms are ignored.  Named templates support no inheritance.
 
 Copyright (C) 2026 Soma Laszlo.
 
+As the copyright owner, Soma Laszlo reserves the right to distribute the
+library in a proprietary program.
+
 This project is licensed under the [Server Side Public License, version 1
 (SSPL-1.0)](https://www.mongodb.com/licensing/server-side-public-license), as
-published by MongoDB, Inc.  The full license text is in [`LICENSE`](LICENSE).
+published by MongoDB, Inc.  Copies distributed under SSPL-1.0 remain governed
+by its terms; the full license text is in [`LICENSE`](LICENSE).
+
+Contributions are accepted under the [Contributor License
+Agreement](CLA.md).  Contributors keep copyright in their contributions and
+grant the Maintainer the rights needed to distribute the Project, including
+those contributions, under SSPL-1.0 or other terms, including proprietary
+terms.
 
 SSPL is a source-available (copyleft) license, not an OSI-approved open source
 license.  In addition to the GPLv3-style terms, section 13 requires that anyone
