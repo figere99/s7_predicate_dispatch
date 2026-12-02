@@ -1,5 +1,7 @@
 ;;; Method layers (before/around/after), combiners, and non-local exits.
 
+(suite "layers")
+
 (define layer-log '())
 
 (define (layer-log! x)
@@ -33,7 +35,7 @@
 (check-equal "layered result" 'result (call-gf 'test-layer-order 1))
 (check-equal "layer order"
              '(before2 before1
-               around1-in around2-in primary around2-out around1-out
+               around2-in around1-in primary around1-out around2-out
                after1 after2)
              layer-log)
 
@@ -123,13 +125,13 @@
 
 ;; --- skip-next -------------------------------------------------------------
 (def-gf test-skip-next)
-(def-mt test-skip-next ((integer? x)) (:layer 'around :pr 10)
+(def-mt test-skip-next ((integer? x)) (:layer 'around :pr 30)
   (layer-log! 'A)
   (skip-next))
 (def-mt test-skip-next ((integer? x)) (:layer 'around :pr 20)
   (layer-log! 'B)
   (next-mt))
-(def-mt test-skip-next ((integer? x)) (:layer 'around :pr 30)
+(def-mt test-skip-next ((integer? x)) (:layer 'around :pr 10)
   (layer-log! 'C)
   (next-mt))
 (def-mt test-skip-next ((integer? x)) ()
@@ -142,13 +144,13 @@
 
 ;; --- skip-layer ------------------------------------------------------------
 (def-gf test-skip-layer)
-(def-mt test-skip-layer ((integer? x)) (:layer 'around :pr 10)
+(def-mt test-skip-layer ((integer? x)) (:layer 'around :pr 30)
   (layer-log! 'A)
   (skip-layer))
 (def-mt test-skip-layer ((integer? x)) (:layer 'around :pr 20)
   (layer-log! 'B)
   (next-mt))
-(def-mt test-skip-layer ((integer? x)) (:layer 'around :pr 30)
+(def-mt test-skip-layer ((integer? x)) (:layer 'around :pr 10)
   (layer-log! 'C)
   (next-mt))
 (def-mt test-skip-layer ((integer? x)) ()

@@ -22,8 +22,8 @@
 ;;;
 ;;;   Predicates and combinators
 ;;;     (defpred name args body ...)
-;;;     (defcombi name args body ...)
-;;;     (defpredcombo name body ...)
+;;;     (defcombi name args body ...)         ; predicate constructor
+;;;     (defpredcombo name body ...)          ; prototype object, not dispatch
 ;;;     (register-predicate pred score)       ; alias: reg-pred
 ;;;     pred-and, pred-or, pred-not, seq-of?
 ;;;     has-slot?, slot-type?
@@ -34,24 +34,31 @@
 ;;;     NAME?, instance?, template-of, template-eq?
 ;;;
 ;;;   Generic functions and methods
-;;;     (defgeneric name attrs (:method args attrs body ...) ...)
-;;;     (def-gf name attrs)
+;;;     (defgeneric name [attrs] (:method args attrs body ...) ...)
+;;;     (def-gf name [attrs] (:method args attrs body ...) ...)
 ;;;     (defmethod name args attrs body ...)  ; alias: def-mt
-;;;     (call-gf name arg ...)                ; alias: gf (see below)
+;;;     (call-gf name arg ...)                ; alias: gf
 ;;;     (redispatch name arg ...)
 ;;;     (hard-redispatch name arg ...)
 ;;;     (force-mt name arglist guard cont arg ...)
 ;;;
 ;;;   Method layers and control transfers
 ;;;     :layer 'before / 'around / 'after
-;;;     layer-abort, skip-next, skip-layer, skip-all
+;;;     layer-abort, skip-next, skip-layer, skip-all, next-mt
 ;;;     restart-primary, restart-no-combine
 ;;;     (define-restart-point gf label body ...)
 ;;;     (restart-point gf label args)
 ;;;
 ;;;   Introspection
 ;;;     gf-methods, gf-trace-preds, gf-trace-guards, gf-dispatch-trace
-;;;     get-gf, get-mt, get-mt-by-name, mt-off?, mt-off!, mt-score
+;;;     filter-methods, filter-guards, filter-conts
+;;;     get-gf, get-mt, get-mt-by-name, gf-cacheable?
+;;;     mt-name, mt-layer, mt-score, mt-pr, mt-off?, mt-off!, mt-on!
+;;;     redispatch-method, call-gf/reuse-k
+;;;
+;;;   Environments
+;;;     (defgenenv [gf-list priority-table pred-combos])
+;;;     generics                              ; the current environment object
 ;;;
 ;;; The system uses s7-specific features: define*, define-macro*, lambda*,
 ;;; dilambda, inlet/let?, varlet, +signature+, and #_quote.  It is not
@@ -84,13 +91,6 @@
   (cond ((null? lst) '())
         ((equal? x (car lst)) (remove-equal x (cdr lst)))
         (else (cons (car lst) (remove-equal x (cdr lst))))))
-
-(define (vector-contains? x v)
-  (let ((len (length v)))
-    (let loop ((i 0))
-      (cond ((= i len) #f)
-            ((eq? x (v i)) #t)
-            (else (loop (+ i 1)))))))
 
 (define-macro* (inc! x (dx 1))
   `(set! ,x (+ ,x ,dx)))
@@ -236,7 +236,7 @@
              (loop (cddr args))))
          env))))
 
-;; Short alias used by the rest of this file.
+;; Short alias for deftemplate, also used by the rest of this file.
 (define def-t deftemplate)
 
 ;;; ---------------------------------------------------------------------------
@@ -335,6 +335,9 @@
 (def-t pred-combo name proc)
 
 (define-macro* (defpredcombo name . body)
+  ;; Prototype helper: stores a named object in the environment for
+  ;; introspection.  The dispatcher does not consult these objects; use
+  ;; defcombi for a predicate constructor usable in method specs.
   `(let ((combo-obj
           (make-pred-combo
            'name ',name
@@ -343,8 +346,6 @@
                      ,@body)))))
      (reset! combo-obj (generics 'pred-combos))
      combo-obj))
-
-(define def-pc defpredcombo)
 
 ;;; ---------------------------------------------------------------------------
 ;;; Predicate combinators
@@ -432,18 +433,15 @@
 ;;; Predicate compilation
 ;;; ---------------------------------------------------------------------------
 
-(def-t compred name id params proc score signature)
+(def-t compred name params proc score)
 
-(define *compred-id-counter* 0)
 (define *method-id-counter* 0)
 
-(define (make-compred-new name params proc score signature)
+(define (make-compred-new name params proc score)
   (make-compred 'name name
-                'id (inc! *compred-id-counter*)
                 'params params
                 'proc proc
-                'score score
-                'signature signature))
+                'score score))
 
 (define (extract-name+params pred-form)
   (cond ((symbol? pred-form)
@@ -487,9 +485,8 @@
                        (apply raw-f (map resolve-param params)))
                       (else
                        (error "Unknown predicate type" raw-f))))
-               (score (lookup-score name params))
-               (signature (signature raw-f)))
-          (make-compred-new name params proc score signature))))))
+               (score (lookup-score name params)))
+          (make-compred-new name params proc score))))))
 
 (define (normalize-arglist args)
   (map normalize-one-arg args))
@@ -500,8 +497,8 @@
 
 (def-t method args attrs proc base-score layer-score arg-count
       id matcher guard-fn cont-fn off?)
-(def-t gf name attrs methods cache cacheable? version restart-table
-      pred-cache primaries befores afters arounds combiner)
+(def-t gf name attrs methods cache cacheable? restart-table
+      primaries befores afters arounds combiner)
 
 ;; Attribute accessors.  attrs-ref is a dilambda so
 ;; (set! (attrs-ref obj key) value) works.
@@ -631,7 +628,7 @@
          (set! (gf 'arounds)
                (sort! (gf 'arounds)
                       (lambda (a b)
-                        (< (a 'layer-score) (b 'layer-score))))))
+                        (> (a 'layer-score) (b 'layer-score))))))
         ((eq? ',layer-sym 'after)
          (push! method-object (gf 'afters))
          (set! (gf 'afters)
@@ -641,7 +638,6 @@
         (else
          (error "Unknown method layer" ',layer-sym)))
        (push! method-object (gf 'methods))
-       (inc! (gf 'version))
        (set! (gf 'cacheable?)
              (every? (lambda (m)
                        (and (not (mt-guard m))
@@ -679,9 +675,7 @@
                  'methods (vector)
                  'cache (make-hash-table 8 equal?)
                  'cacheable? #f
-                 'version 0
                  'restart-table (make-hash-table)
-                 'pred-cache (make-hash-table 8 =)
                  'primaries (vector)
                  'befores (vector)
                  'arounds (vector)
@@ -730,10 +724,10 @@
            (eval comb))
           (else (error "Unknown combiner" comb)))))
 
-(define (combine-methods gf applicable args k)
+(define (gf-combiner gf)
+  ;; The :combine attribute is normalized once, when the GF is defined.
   (let ((comb (gf 'combiner)))
-    (cond ((or (not comb) (eq? comb 'best)) #f)
-          (else (normalize-combiner comb)))))
+    (if (eq? comb 'best) #f comb)))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Control-transfer markers
@@ -810,9 +804,8 @@
 (define (method-ids methods)
   (map (lambda (m) (m 'id)) methods))
 
-(define (wrap-with-layers gf primary before around after combiner best-primary)
-  (let* ((gf-obj  (get-gf gf))
-         (cache   (gf-obj 'cache))
+(define (wrap-with-layers gf-obj primary before around after combiner best-primary)
+  (let* ((cache   (gf-obj 'cache))
          (key     (list (method-ids primary)
                         (method-ids before)
                         (method-ids around)
@@ -852,7 +845,10 @@
                                   (eq? (car result) *restart-no-combine-marker*))
                              (let ((call-args (caddr result)))
                                (map (lambda (mt)
-                                      (apply (mt 'proc) call-args))
+                                      (apply (mt 'proc)
+                                             (if (null? call-args)
+                                                 current-args
+                                                 call-args)))
                                     primary)))
 
                             ((and (pair? result)
@@ -1071,9 +1067,6 @@
 ;;; Dispatch
 ;;; ---------------------------------------------------------------------------
 
-(define (method-matches-args? mt argsv args-length)
-  ((mt 'matcher) argsv args-length))
-
 (define (matches-guard? mt args)
   (let ((g (mt-guard mt)))
     (if g (apply g args) #t)))
@@ -1154,7 +1147,7 @@
          (best-mt (if primary-override
                       primary-override
                       (best-method app-primary))))
-    (let ((combiner (combine-methods gf-obj chosen args k)))
+    (let ((combiner (gf-combiner gf-obj)))
       (wrap-with-layers gf-obj
                         chosen
                         app-befores
@@ -1322,10 +1315,7 @@
            (let* ((g (mt-guard m))
                   (c (mt-cont m))
                   (guard-result
-                   (cond ((not g) 'none)
-                         ((aritable? g (length args)) (apply g args))
-                         ((aritable? g 1) (g args))
-                         (else 'arity-mismatch)))
+                   (if g (safe-apply g args) 'none))
                   (cont-result
                    (cond ((not c) 'none)
                          ((aritable? c (+ (length args) 1))
@@ -1369,7 +1359,13 @@
 ;;; Method filtering helpers (introspection / debugging)
 ;;; ---------------------------------------------------------------------------
 
-(define* (test-method method args (k #f))
+;; Accept a generic function, its name, or a list of method objects.
+(define (methods-of x)
+  (cond ((gf? x) (vector->list (x 'methods)))
+        ((symbol? x) (vector->list ((get-gf x) 'methods)))
+        (else x)))
+
+(define (test-method method args)
   (let ((mt-arglist (method 'args))
         (mtarg-length (method 'arg-count)))
     (if (= mtarg-length (length args))
@@ -1378,23 +1374,25 @@
              mt-arglist args)
         '(#f))))
 
-(define* (filter-methods gf args (k #f))
-  (let loop ((methods (vector->list ((get-gf gf) 'methods)))
+(define (filter-methods gf args)
+  (let loop ((methods (methods-of gf))
              (result '()))
     (cond ((null? methods) (reverse result))
           ((mt-off? (car methods)) (loop (cdr methods) result))
-          ((every? identity (test-method (car methods) args k))
+          ((every? identity (test-method (car methods) args))
            (loop (cdr methods) (cons (car methods) result)))
           (else (loop (cdr methods) result)))))
 
 (define (filter-guards methods args)
   (filter (lambda (x)
-            (let ((g (mt-guard x)))
-              (if g (apply g args) #f)))
-          methods))
+            (and (not (mt-off? x))
+                 (let ((g (mt-guard x)))
+                   (if g (apply g args) #f))))
+          (methods-of methods)))
 
 (define* (filter-conts methods args (k #f))
   (filter (lambda (x)
-            (let ((c (mt-cont x)))
-              (if c (apply c (append args (list k))) #f)))
-          methods))
+            (and (not (mt-off? x))
+                 (let ((c (mt-cont x)))
+                   (if c (apply c (append args (list k))) #f))))
+          (methods-of methods)))

@@ -1,5 +1,7 @@
 ;;; Restarts, hard redispatch, and named restart points.
 
+(suite "control")
+
 ;; --- restart-primary -------------------------------------------------------
 (def-gf test-restart-primary)
 (def-mt test-restart-primary ((integer? x)) (:layer 'around)
@@ -39,6 +41,18 @@
       x))
 (check-equal "restart-no-combine from primary" '(2)
              (call-gf 'test-restart-nc-bare 1))
+
+;; A zero-argument restart-no-combine reuses the current arguments.
+(define nc-reuse-done #f)
+(def-gf test-restart-nc-reuse (:combine +))
+(def-mt test-restart-nc-reuse ((integer? x)) ()
+  (if nc-reuse-done
+      x
+      (begin
+        (set! nc-reuse-done #t)
+        (restart-no-combine 'test-restart-nc-reuse))))
+(check-equal "restart-no-combine reuses arguments" '(5)
+             (call-gf 'test-restart-nc-reuse 5))
 
 ;; --- hard redispatch -------------------------------------------------------
 (def-gf test-hard-primary)

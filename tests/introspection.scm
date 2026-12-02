@@ -1,5 +1,7 @@
 ;;; Introspection, forced dispatch, and environment manipulation.
 
+(suite "introspection")
+
 ;; --- method listing and lookup --------------------------------------------
 (def-gf test-intro)
 (def-mt test-intro ((number? x)) (:name 'num) 'num)
@@ -19,6 +21,13 @@
 (check-equal "get-mt-by-name int" 'int (mt-name intro-int))
 (check-equal "method score" 5 (mt-score intro-int))
 (check-equal "method layer" 'primary (mt-layer intro-int))
+
+(def-gf test-intro-pr)
+(def-mt test-intro-pr ((number? x)) (:pr 3) 'pr)
+(check-equal "method :pr" 3
+             (mt-pr (get-mt 'test-intro-pr '((number? x)) #f #f)))
+(check-equal "method score includes :pr" 4
+             (mt-score (get-mt 'test-intro-pr '((number? x)) #f #f)))
 
 (define intro-num-2 (get-mt 'test-intro '((number? x)) #f #f))
 (check-equal "get-mt number?" 'num (mt-name intro-num-2))
@@ -82,9 +91,7 @@
              (length (filter-methods 'test-intro (list 5))))
 
 (check-equal "filter-guards count" 1
-             (length (filter-guards
-                      (vector->list ((get-gf 'test-intro-guard) 'methods))
-                      (list 5))))
+             (length (filter-guards 'test-intro-guard (list 5))))
 
 ;; --- redispatch ------------------------------------------------------------
 (def-gf test-redispatch)
@@ -105,11 +112,10 @@
              (call/cc (lambda (k)
                         (redispatch-reuse-k 'test-reuse-k k 8))))
 
-(define reuse-mt (car (vector->list ((get-gf 'test-reuse-k) 'methods))))
 (call/cc
  (lambda (k)
    (check-equal "filter-conts count" 1
-                (length (filter-conts (list reuse-mt) (list 7) k)))))
+                (length (filter-conts 'test-reuse-k (list 7) k)))))
 
 ;; --- cacheability ----------------------------------------------------------
 (def-gf test-cache)

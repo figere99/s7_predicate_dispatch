@@ -11,11 +11,16 @@ This repository contains:
 | `tests/` | Test framework, suites, and runner. |
 | `bench/` | Benchmark scenarios and timing runner. |
 | `run-tests.sh` | Convenience wrapper around the test runner. |
+| `LICENSE` | The SSPL-1.0 license text. |
 
 Requirements: [s7 Scheme](https://github.com/okmij/s7) and the `s7-repl`
 command.  The library uses s7-specific features (`define*`, `define-macro*`,
 `lambda*`, `dilambda`, `inlet`/`let?`, `varlet`, `+signature+`, `#_quote`), so
 it is not portable to R7RS without a compatibility layer.
+
+Loading the file defines its helpers (for example `filter`, `identity`,
+`plist-ref`, `inc!`, `push!`, and `reset!`) in s7's global environment.  s7
+has no module system, so avoid name collisions with application code.
 
 ## Quick start
 
@@ -34,6 +39,55 @@ it is not portable to R7RS without a compatibility layer.
 
 `def-gf` is an alias for `defgeneric`, `def-mt` for `defmethod`, and `gf` for
 `call-gf`.
+
+## Predicates
+
+A method argument is a predicate over that argument.
+
+`defpred` defines an ordinary predicate and marks it as one:
+
+```scheme
+(defpred small-integer? (x)
+  (and (integer? x) (<= -10 x 10)))
+```
+
+Every predicate used in a method spec needs a priority score.
+`register-predicate` (alias `reg-pred`) adds one; built-in predicates are
+already registered.
+
+```scheme
+(reg-pred small-integer? 6)
+```
+
+`defcombi` defines a predicate *constructor*: it takes parameters and returns
+the predicate for one argument.  Register a constructor with a numeric score:
+
+```scheme
+(defcombi between? (lo hi)
+  (lambda (x) (and (< lo x) (< x hi))))
+(reg-pred between? 5)
+```
+
+`pred-and`, `pred-or`, `pred-not`, `seq-of?`, `has-slot?`, and `slot-type?`
+are the built-in constructors.  A constructor call, or a plain predicate with
+its leading arguments fixed, can be used directly in a method spec once
+registered.  For a plain predicate the method argument is appended last:
+
+```scheme
+(def-gf note)
+(def-mt note (((pred-and number? integer?) x)) () 'integer)
+(def-mt note (((pred-eq? 'a) x)) () 'a)    ; (eq? x 'a)
+(def-mt note (((eq? 'b) x)) () 'b)         ; (eq? 'b x)
+```
+
+For a predicate of more than one argument, `register-predicate` also defines a
+partially applied `pred-NAME` (`pred-eq?` is `eq?` with one argument fixed).
+That partial application is only meaningful for an ordinary predicate; for a
+`defcombi` constructor the numeric score is all that is used.  Scores live in
+the environment's priority table (seeded from `default-priority-table`);
+higher scores win.  `defpredcombo` records a named prototype object in the
+current environment; it is not consulted by the dispatcher, so `defcombi` is
+the supported constructor form.
 
 ## Named templates
 
@@ -81,8 +135,9 @@ The third element of `def-mt` is an attribute plist:
 
 Available attributes:
 
-- `:pr` — extra method priority.  The base score is the sum of predicate
-  priorities, plus 1 for a guard and 1 for a continuation.
+- `:pr` — extra priority (default 0).  A method's score is `:pr` plus the sum
+  of its argument predicate priorities, plus 1 when it has a guard and 1 when
+  it has a continuation.  The highest score wins.
 - `:guard` — an expression evaluated with the method arguments; if false the
   method is skipped.
 - `:cont` — an expression evaluated with the method arguments plus `k`; if
@@ -90,6 +145,9 @@ Available attributes:
 - `:name` — a symbol for `get-mt-by-name`.
 - `:off` — if true, the method is disabled.
 - `:layer` — `'before`, `'around`, `'after`, or `'primary` (default).
+
+Within a layer, `:pr` also orders the methods: higher scores run first for
+`before`, wrap outermost for `around`, and run last for `after`.
 
 `def-gf` also accepts inline methods:
 
@@ -141,9 +199,10 @@ Built-in combiner names: `best` (default), `+`, `all`, `max`, `min`.
 
 Inside methods:
 
-- `(layer-abort value)` — stop the current layer and return `value`.
-- `(skip-next)` — skip the next around method.
-- `(skip-layer)` — skip all remaining around methods and go to the primary.
+- `(layer-abort value)` — abort the whole call and return `value`.
+- `(skip-next)` — skip the next around method (around methods only).
+- `(skip-layer)` — skip all remaining around methods and go to the primary
+  (around methods only).
 - `(skip-all)` — abort the whole call and return `#f`.
 - `(restart-primary 'gf arg ...)` — rerun the primary methods with new args.
 - `(restart-no-combine 'gf arg ...)` — rerun all primaries without a combiner
@@ -160,7 +219,14 @@ Named restart points:
 (restart-point 'total 'retry (list new-x new-y))
 ```
 
+The restart point must be defined after `def-gf`, which creates the
+per-generic-function restart table.
+
 Built-in restart labels are `'before`, `'around`, `'primary`, and `'after`.
+A restart abandons the current layer processing and resumes at the named
+point with the supplied arguments.  These labels restart part of the pipeline
+rather than the whole call: `'before` reruns the before methods and then calls
+the primary methods, while `'after` runs the after methods only.
 
 ## Introspection
 
@@ -169,13 +235,23 @@ Built-in restart labels are `'before`, `'around`, `'primary`, and `'after`.
 (gf-trace-preds 'area (list 2))
 (gf-trace-guards 'area (list 2))
 (gf-dispatch-trace 'area (list 2))
+(filter-methods 'area (list 2))
+(filter-guards 'area (list 2))
+(filter-conts 'area (list 2) k)
 
 (get-mt 'area '((number? x)) #f #f)
 (get-mt-by-name 'area 'circle-area)
 (force-mt 'area '((number? x)) #f #f 5)
 
+;; on a method object:
+(mt-name mt)
+(mt-layer mt)
+(mt-score mt)
+(mt-pr mt)
+(mt-off? mt)
 (mt-off! mt)
 (mt-on! mt)
+(gf-cacheable? (get-gf 'area))
 
 (redispatch 'area 2)
 (redispatch-method 'area 2)
@@ -183,8 +259,22 @@ Built-in restart labels are `'before`, `'around`, `'primary`, and `'after`.
 ```
 
 `gf-methods` returns one association list per method with `index`, `score`,
-`args`, `arg-count`, `guard?`, `cont?`, and `off?`.  `guard?` and `cont?` are
-true when the method has a guard or continuation.
+`args`, `arg-count`, `guard?`, `cont?`, and `off?`.  `args` is the vector of
+compiled argument predicates; `guard?` and `cont?` are true when the method
+has a guard or continuation.
+
+On a method object, `mt-score` is the computed base score (the value used to
+choose the best primary), while `mt-pr` returns just the `:pr` attribute.
+
+`redispatch` is another name for `call-gf`.  `redispatch-method` returns the
+synthetic wrapper method dispatch would use, without calling it, which is
+useful for inspecting the wrapper cache.  `force-mt` calls the method matched
+by a signature, guard, and continuation directly, bypassing dispatch.
+
+`filter-methods` returns the methods of a generic function whose argument
+predicates match; `filter-guards` and `filter-conts` filter a generic function
+or a list of methods by their guard or continuation.  All three skip disabled
+methods.
 
 ## Tests
 
@@ -200,8 +290,9 @@ or:
 ./run-tests.sh
 ```
 
-The runner prints one line per check and exits with status 0 on success, 1 on
-failure.  The suite covers templates, basic and multi-argument dispatch,
+The runner prints a line per passing check (plus details for failures) and
+exits with status 0 on success, 1 on failure.  The suite covers templates,
+basic and multi-argument dispatch,
 specificity, predicate constructors/combinators, slot predicates, guards,
 continuations, layers, combiners, aborts, skips, restarts, hard redispatch,
 named restart points, introspection, environment replacement, and wrapper
@@ -224,23 +315,23 @@ load-only baseline, and reports microseconds per call:
 - `combiner` — several applicable primaries combined with `+`.
 - `guard` — guarded methods, exercising the non-cacheable path.
 
-On the development machine the Phase 1–3 optimizations reduced a baseline of
+On the development machine, optimization reduced a baseline of
 86.7 / 116.1 / 101.5 / 93.0 µs/call (simple / layered / combiner / guard) to
 roughly 28 / 40 / 33 / 33 µs/call, about a 3× improvement overall.  Absolute
 numbers vary by machine and s7 build.
 
 ## Design notes
 
-The library keeps the advanced features of the dispatch system and the named
-templates.  A few implementation details are worth knowing:
+Dispatch is layered and cached.  A few implementation details are worth
+knowing:
 
-- s7 reads `'x` as `(#_quote x)`, not `(quote x)`.  Method parameters such as
-  `(has-slot? 'id)` and `(slot-type? integer? 'id)` now work through
-  `resolve-param` and `ensure-symbol`.
-- `call-with-exit` binders are named `return`, not `exit`; using s7's global
-  `exit` name in `get-mt`/`get-mt-by-name` caused hangs.
-- Property-list updates use `plist-put`/`attrs-set!`; the old `plist-ref`
-  setter could not add a key to an empty list.
+- s7 reads `'x` as `(#_quote x)`, not `(quote x)`.  Quoted method parameters
+  such as `(has-slot? 'id)` and `(slot-type? integer? 'id)` are resolved
+  through `resolve-param` and `ensure-symbol`.
+- `call-with-exit` binders are named `return`, not `exit`; binding s7's global
+  `exit` name in `get-mt`/`get-mt-by-name` hangs.
+- Property lists are read with `plist-ref` and updated with `plist-put` /
+  `attrs-set!`; `plist-ref` is a getter only.
 - The synthetic layered method is always constructed, so escape markers
   returned by a bare primary are handled consistently.
 - `next-mt` checks each primary result for an escape before applying a
@@ -260,7 +351,9 @@ templates.  A few implementation details are worth knowing:
 - Generic-function names are looked up through the current environment's
   `index` hash table.  `defgenenv` creates a fresh environment and index;
   `set! generics` restores an earlier environment.  `get-gf` still falls back
-  to a linear scan when the index misses.
+  to a linear scan when the index misses.  The default priority table is
+  shared, so `register-predicate` registrations persist across `defgenenv`
+  calls; pass an explicit table to isolate them.
 - Each method object stores a compiled `matcher`, its `id`, and its
   `guard-fn`, `cont-fn`, and `off?` slots.  Arity checks and argument
   predicates are unrolled at definition time.
@@ -272,17 +365,16 @@ templates.  A few implementation details are worth knowing:
 - The cache stores only wrapper *structure*.  Predicates, guards, and
   continuation tests are still evaluated on every dispatch, so stateful or
   value-dependent predicates keep working.
-- A zero-argument `next-mt` or `restart-primary` reuses the current call
-  arguments.  The wrapper therefore depends only on the applicable method
-  set, never on argument values.
-- Combiners are normalized at generic-function definition time; the wrapper
-  calls the stored procedure directly instead of re-normalizing it on every
-  primary invocation.
+- A zero-argument `next-mt`, `restart-primary`, or `restart-no-combine` reuses
+  the current call arguments.  The wrapper therefore depends only on the
+  applicable method set, never on argument values.
+- Combiners are normalized once, when the generic function is defined; the
+  wrapper calls the stored procedure directly.
 
 Limitations: redefining a method with the same signature adds another method
 rather than replacing the old one; use `:name` and `mt-off!` to manage
 versions.  `def-gf` recognizes `(:method ...)` clauses in its body; other body
-forms are ignored.  Named templates have no inheritance beyond slots.
+forms are ignored.  Named templates support no inheritance.
 
 ## License
 
