@@ -316,10 +316,8 @@ load-only baseline, and reports microseconds per call:
 - `combiner` — several applicable primaries combined with `+`.
 - `guard` — guarded methods, exercising the non-cacheable path.
 
-On the development machine, optimization reduced a baseline of
-86.7 / 116.1 / 101.5 / 93.0 µs/call (simple / layered / combiner / guard) to
-roughly 28 / 40 / 33 / 33 µs/call, about a 3× improvement overall.  Absolute
-numbers vary by machine and s7 build.
+Absolute numbers vary by machine and s7 build; run the harness on your own
+system for representative figures.
 
 ## Design notes
 
