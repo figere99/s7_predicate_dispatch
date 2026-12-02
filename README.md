@@ -343,9 +343,6 @@ knowing:
 - Custom combiners accept symbols, procedures, and literal `lambda` forms.
 - `fixnum?` is defined as an integer that is not a bignum, so floats are not
   treated as fixnums.
-- The `#[` (hash-table reader) and `#.` (eval reader) reader macros are
-  intentionally omitted: they globally modify s7's reader and are unrelated
-  to dispatch.
 
 ### Performance and caching
 
