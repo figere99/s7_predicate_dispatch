@@ -15,8 +15,8 @@
 ;;; with this program.  If not, see
 ;;; <https://www.mongodb.com/licensing/server-side-public-license>.
 ;;;
-;;; A CLOS-like predicate dispatch system for s7 Scheme, plus a small
-;;; prototype system based on named templates.
+;;; A CLOS-like predicate dispatch system for s7 Scheme with a small
+;;; named-template prototype system.
 ;;;
 ;;; Public API (informal):
 ;;;
@@ -54,7 +54,7 @@
 ;;;     filter-methods, filter-guards, filter-conts
 ;;;     get-gf, get-mt, get-mt-by-name, gf-cacheable?
 ;;;     mt-name, mt-layer, mt-score, mt-pr, mt-off?, mt-off!, mt-on!
-;;;     redispatch-method, call-gf/reuse-k
+;;;     redispatch-method, call-gf/reuse-k, redispatch-reuse-k
 ;;;
 ;;;   Environments
 ;;;     (defgenenv [gf-list priority-table pred-combos])
@@ -208,9 +208,8 @@
 ;;; ---------------------------------------------------------------------------
 
 (defpred instance? (x)
-  (if (let? x)
-      (not (undefined? (x 'template)))
-      #f))
+  (and (let? x)
+       (not (undefined? (x 'template)))))
 
 (define (template-of x)
   (if (instance? x)
@@ -371,11 +370,10 @@
 
 (defcombi has-slot? (slot-name)
   (lambda (x)
-    (if (instance? x)
-        (let ((slot (ensure-symbol slot-name)))
-          (and slot
-               (not (undefined? (x slot)))))
-        #f)))
+    (and (instance? x)
+         (let ((slot (ensure-symbol slot-name)))
+           (and slot
+                (not (undefined? (x slot))))))))
 
 (defcombi slot-type? (pred slot-name)
   (lambda (x)
@@ -397,18 +395,19 @@
 
 (define-macro (register-predicate pred score)
   (let* ((max-arity (cdr (arity (symbol->value pred))))
+         (one-arg? (= max-arity 1))
          (wrapper-name
           (string->symbol
            (string-append "pred-" (symbol->string pred)))))
     `(begin
-       ,(if (= max-arity 1)
+       ,(if one-arg?
             `(set! ((generics 'priority-table) ',pred) ,score)
             `(begin
                (set! ((generics 'priority-table) ',pred) ,score)
                (set! ((generics 'priority-table) ',wrapper-name)
                      (lambda (x) ,score))))
 
-       ,(if (= max-arity 1)
+       ,(if one-arg?
             pred
             `(define ,wrapper-name
                (let ((+signature+ '(pred-constr? #t)))
@@ -417,7 +416,7 @@
                      (let ((+signature+ '(boolean? #t)))
                        u))))))
 
-       ,(if (= max-arity 1)
+       ,(if one-arg?
             pred
             wrapper-name))))
 
@@ -479,9 +478,7 @@
                (proc
                 (cond ((predicate? raw-f)
                        (compile-plain-predicate raw-f params))
-                      ((pred-constr? raw-f)
-                       (apply raw-f (map resolve-param params)))
-                      ((combinator? raw-f)
+                      ((or (pred-constr? raw-f) (combinator? raw-f))
                        (apply raw-f (map resolve-param params)))
                       (else
                        (error "Unknown predicate type" raw-f))))
@@ -818,31 +815,29 @@
         cached
         (let ((built
                (letrec
-                       (;; Run a result through the universal escape handler.
+                       ((marker?
+                         (lambda (x marker)
+                           (and (pair? x) (eq? (car x) marker))))
+                        ;; Run a result through the universal escape handler.
                         (handle-escape
                          (lambda (result current-args)
                            (cond
-                            ((and (pair? result)
-                                  (eq? (car result) *layer-abort-marker*))
+                            ((marker? result *layer-abort-marker*)
                              result)
 
-                            ((and (pair? result)
-                                  (eq? (car result) *hard-redispatch-marker*))
+                            ((marker? result *hard-redispatch-marker*)
                              result)
 
-                            ((and (pair? result)
-                                  (eq? (car result) *skip-all-marker*))
+                            ((marker? result *skip-all-marker*)
                              (layer-abort #f))
 
-                            ((and (pair? result)
-                                  (eq? (car result) *restart-primary-marker*))
+                            ((marker? result *restart-primary-marker*)
                              (let ((new-args (caddr result)))
                                (apply next-mt (if (null? new-args)
                                                   current-args
                                                   new-args))))
 
-                            ((and (pair? result)
-                                  (eq? (car result) *restart-no-combine-marker*))
+                            ((marker? result *restart-no-combine-marker*)
                              (let ((call-args (caddr result)))
                                (map (lambda (mt)
                                       (apply (mt 'proc)
@@ -851,8 +846,7 @@
                                                  call-args)))
                                     primary)))
 
-                            ((and (pair? result)
-                                  (eq? (car result) *restart-point-marker*))
+                            ((marker? result *restart-point-marker*)
                              (let* ((gf-name   (cadr result))
                                     (label     (caddr result))
                                     (call-args (cadddr result))
@@ -867,16 +861,13 @@
                         (process-layer-result
                          (lambda (raw current-args continue)
                            (cond
-                            ((and (pair? raw)
-                                  (eq? (car raw) *layer-abort-marker*))
+                            ((marker? raw *layer-abort-marker*)
                              (cadr raw))
 
-                            ((and (pair? raw)
-                                  (eq? (car raw) *hard-redispatch-marker*))
+                            ((marker? raw *hard-redispatch-marker*)
                              raw)
 
-                            ((and (pair? raw)
-                                  (eq? (car raw) *skip-all-marker*))
+                            ((marker? raw *skip-all-marker*)
                              (cadr (handle-escape raw current-args)))
 
                             ((and (pair? raw)
@@ -975,12 +966,10 @@
                                                              (append current-args
                                                                      (list next)))))
                                                  (cond
-                                                  ((and (pair? result)
-                                                        (eq? (car result) *skip-next-marker*))
+                                                  ((marker? result *skip-next-marker*)
                                                    (chain (cdr rest) current-args))
 
-                                                  ((and (pair? result)
-                                                        (eq? (car result) *skip-layer-marker*))
+                                                  ((marker? result *skip-layer-marker*)
                                                    (apply next-mt current-args))
 
                                                   (else
@@ -999,25 +988,20 @@
                                             (let ((chain (make-around-chain around)))
                                               (apply chain current-args)))))
                                    (cond
-                                    ((and (pair? result)
-                                          (eq? (car result) *layer-abort-marker*))
+                                    ((marker? result *layer-abort-marker*)
                                      (cadr result))
 
-                                    ((and (pair? result)
-                                          (eq? (car result) *hard-redispatch-marker*))
+                                    ((marker? result *hard-redispatch-marker*)
                                      result)
 
-                                    ((and (pair? result)
-                                          (eq? (car result) *skip-all-marker*))
+                                    ((marker? result *skip-all-marker*)
                                      #f)
 
-                                    ((and (pair? result)
-                                          (or (eq? (car result) *restart-primary-marker*)
-                                              (eq? (car result) *restart-no-combine-marker*)))
+                                    ((or (marker? result *restart-primary-marker*)
+                                         (marker? result *restart-no-combine-marker*))
                                      result)
 
-                                    ((and (pair? result)
-                                          (eq? (car result) *restart-point-marker*))
+                                    ((marker? result *restart-point-marker*)
                                      (let* ((gf-name   (cadr result))
                                             (label     (caddr result))
                                             (call-args (cadddr result))
@@ -1221,15 +1205,17 @@
 
 (define (get-mt gf arglist guard cont)
   (let* ((mts (vector->list ((get-gf gf) 'methods)))
-         (norm-args (normalize-arglist arglist)))
+         (norm-args (normalize-arglist arglist))
+         (norm-names  (map (lambda (sig) (sig 'name)) norm-args))
+         (norm-params (map (lambda (sig) (sig 'params)) norm-args)))
     (call-with-exit
      (lambda (return)
        (for-each
         (lambda (mt)
           (let ((mt-args (mt 'args)))
-            (when (and (equal? (map (lambda (sig) (sig 'name)) norm-args)
+            (when (and (equal? norm-names
                                (map (lambda (sig) (sig 'name)) mt-args))
-                       (equal? (map (lambda (sig) (sig 'params)) norm-args)
+                       (equal? norm-params
                                (map (lambda (sig) (sig 'params)) mt-args))
                        (equal? guard (mt-guard mt))
                        (equal? cont (mt-cont mt)))
@@ -1317,14 +1303,7 @@
                   (guard-result
                    (if g (safe-apply g args) 'none))
                   (cont-result
-                   (cond ((not c) 'none)
-                         ((aritable? c (+ (length args) 1))
-                          (apply c (append args (list k))))
-                         ((aritable? c (length args))
-                          (apply c args))
-                         ((aritable? c 1) (c (append args (list k))))
-                         ((aritable? c 2) (c args k))
-                         (else 'arity-mismatch))))
+                   (if c (safe-apply-cont c args k) 'none)))
              (list (cons 'index i)
                    (cons 'guard guard-result)
                    (cons 'cont  cont-result))))

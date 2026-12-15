@@ -1,10 +1,10 @@
 # Predicate Dispatch for s7 Scheme
 
-A CLOS-like predicate-dispatch system and named-template prototype system for s7 Scheme, implemented in one file, `predicate-dispatch.scm`. There is no build step, package manager, linter, or CI; the test suite is the gate.
+A CLOS-like predicate-dispatch system and a small named-template prototype system for s7 Scheme, both in `predicate-dispatch.scm`. There is no build step, package manager, linter, or CI; the test suite is the gate.
 
 ## Setup
 
-- Requires s7 Scheme: the scripts use `s7-repl` when present and otherwise fall back to `s7`.
+- Requires s7 Scheme: the scripts prefer `s7-repl` and fall back to `s7`.
 - The library uses s7-only forms and is not portable to R7RS without a compatibility layer.
 
 ## Commands
@@ -35,7 +35,7 @@ Run from the repository root; the runner and benchmark load files by relative pa
 
 ## References
 
-- `README.md` — API, attributes, layers, introspection, design notes, limitations
-- `predicate-dispatch.scm` — implementation and top-of-file public API list
-- `tests/framework.scm` — assertion helpers and exit behavior
-- `bench/bench.scm` — benchmark scenarios and `PD_BENCH` selection
+- `README.md`: API, attributes, layers, introspection, design notes, limitations
+- `predicate-dispatch.scm`: implementation and top-of-file public API list
+- `tests/framework.scm`: assertion helpers and exit behavior
+- `bench/bench.scm`: benchmark scenarios and `PD_BENCH` selection
