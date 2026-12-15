@@ -14,10 +14,12 @@ This repository contains:
 | `LICENSE` | The SSPL-1.0 license text. |
 | `CLA.md` | Contributor License Agreement. |
 
-Requirements: [s7 Scheme](https://github.com/okmij/s7) and the `s7-repl`
-command.  The library uses s7-specific features (`define*`, `define-macro*`,
-`lambda*`, `dilambda`, `inlet`/`let?`, `varlet`, `+signature+`, `#_quote`), so
-it is not portable to R7RS without a compatibility layer.
+Requirements: [s7 Scheme](https://github.com/okmij/s7).  The scripts use
+`s7-repl` when it is available and otherwise fall back to `s7`; set `S7` to
+choose a specific interpreter.  The library uses s7-specific features
+(`define*`, `define-macro*`, `lambda*`, `dilambda`, `inlet`/`let?`, `varlet`,
+`+signature+`, `#_quote`), so it is not portable to R7RS without a
+compatibility layer.
 
 Loading the file defines its helpers (for example `filter`, `identity`,
 `plist-ref`, `inc!`, `push!`, and `reset!`) in s7's global environment.  s7
@@ -282,13 +284,20 @@ methods.
 Run from the project root:
 
 ```sh
-s7-repl tests/run-tests.scm < /dev/null
+./run-tests.sh
 ```
 
-or:
+The wrapper uses `s7-repl` when available and otherwise falls back to `s7`.
+Set `S7` to choose a specific interpreter:
 
 ```sh
-./run-tests.sh
+S7=/path/to/s7 ./run-tests.sh
+```
+
+The direct form also works:
+
+```sh
+s7 tests/run-tests.scm < /dev/null
 ```
 
 The runner prints a line per passing check (plus details for failures) and
@@ -306,6 +315,13 @@ Run from the project root:
 
 ```sh
 ./bench/run.sh
+```
+
+Pass scenario names to run a subset, or set `S7` to choose the interpreter:
+
+```sh
+./bench/run.sh simple layered
+S7=/path/to/s7 ./bench/run.sh
 ```
 
 The harness times separate s7 processes for each scenario, subtracts a
